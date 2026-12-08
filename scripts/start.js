@@ -175,7 +175,28 @@ httpServer.on("request", (req, res) => {
 	}
 
 	const url = new URL(rawPath, "https://nettleweb.com/");
-	const path = url.pathname;
+	let path = url.pathname;
+
+	// Render deployment: protect the unlisted /info page with server-side HTTP Basic Auth.
+	if (path === "/info" || path.startsWith("/info/")) {
+		const expected = process.env.INFO_PASSWORD;
+		const auth = headers.authorization || "";
+		let supplied = "";
+		if (auth.startsWith("Basic ")) {
+			try { supplied = Buffer.from(auth.slice(6), "base64").toString("utf8"); } catch {}
+		}
+		if (!expected) {
+			res.writeHead(503, { "Content-Type": "text/plain", ...defaultHeaders });
+			res.end("Info page password is not configured.");
+			return;
+		}
+		if (supplied !== "info:" + expected) {
+			res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Private info", charset="UTF-8"', "Cache-Control": "no-store", "Content-Type": "text/plain", ...defaultHeaders });
+			res.end("Authentication required.");
+			return;
+		}
+		if (path === "/info") path = "/info/";
+	}
 
 	if (path === "/stop") {
 		res.writeHead(200, "", { "Content-Type": "text/plain" });
@@ -269,7 +290,7 @@ httpServer.on("upgrade", (req, sock, head) => {
 	sock.destroy(new Error("Function not implemented"));
 });
 
-httpServer.listen(8000, "0.0.0.0", 255, () => {
+httpServer.listen(Number(process.env.PORT) || 8000, "0.0.0.0", 255, () => {
 	let address = httpServer.address() || "unknown address";
 	if (typeof address !== "string")
 		address = address.address + ":" + address.port;
